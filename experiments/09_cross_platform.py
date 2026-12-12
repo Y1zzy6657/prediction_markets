@@ -40,7 +40,8 @@ CATEGORY_COLOR = {  # 参考色板的前五个类别色，顺序固定
     "election_senate": "#257de0", "election_governor": "#f47230", "election_control": "#00b894",
     "fed": "#f2a600", "nfl": "#ee7fac",
 }
-HALF_SPREAD = 0.005  # 敏感性：Polymarket 每腿比中间价多付 0.5 美分
+HALF_SPREAD = 0.005  # Polymarket 每腿比中间价多付 0.5 美分（实测买卖价差约 1 美分，见 10 脚本）
+DOC_ELECTION_RATE = 0.05  # 官方费率文档里"Politics — elections"的 taker 费率
 http.HOST_INTERVAL["data-api.polymarket.com"] = 0.06
 
 
@@ -54,14 +55,12 @@ def md_table(df: pd.DataFrame) -> str:
 
 def pair_series(row, series_meta: dict) -> pd.DataFrame:
     """一对市场对齐后的小时序列，带三种口径的套利利润。"""
-    t_k = kalshi.to_ts(row.kalshi_close)
-    t_p = int(min(row.polymarket_end, row.polymarket_closed))
-    end = min(t_k, t_p)
-    end -= end % 3600  # 对齐到整点
-    start = max(end - WINDOW_DAYS[row.category] * 86400, kalshi.to_ts(row.kalshi_open), int(row.polymarket_start))
-    start += -start % 3600
+    start, end = arb.common_window(
+        kalshi.to_ts(row.kalshi_open), kalshi.to_ts(row.kalshi_close),
+        row.polymarket_start, row.polymarket_end, row.polymarket_closed, WINDOW_DAYS[row.category],
+    )
     k = kalshi.candlesticks(row.kalshi_series, row.kalshi_ticker, start, end)
-    p = polymarket.price_history(str(row.polymarket_yes_token), start - 3 * 3600, end)
+    p = polymarket.price_history(str(row.polymarket_yes_token), start - 3 * 3600, end + 1)
     df = arb.align(k, p)
     if df.empty:
         return df
@@ -70,6 +69,11 @@ def pair_series(row, series_meta: dict) -> pd.DataFrame:
     df["profit_nofee"] = arb.arb_costs(df, with_fees=False)["profit"].to_numpy()
     df["profit_fee"] = arb.arb_costs(df, **kw)["profit"].to_numpy()
     df["profit_fee_spread"] = arb.arb_costs(df, polymarket_half_spread=HALF_SPREAD, **kw)["profit"].to_numpy()
+    # 敏感性：官方费率文档把"政治—选举"列为 0.05，而选举市场自己的 feeSchedule.rate 是 0.01
+    doc_rate = max(DOC_ELECTION_RATE, kw["polymarket_fee_rate"]) if row.category.startswith("election") else kw["polymarket_fee_rate"]
+    df["profit_fee_spread_doc"] = arb.arb_costs(
+        df, polymarket_half_spread=HALF_SPREAD, kalshi_fee_multiplier=mult, polymarket_fee_rate=doc_rate
+    )["profit"].to_numpy()
     df["hours_to_end"] = (end - df["ts"]) / 3600
     return df
 
@@ -82,7 +86,7 @@ def pair_stats(row, df: pd.DataFrame) -> dict:
         "abs_gap_p95": g.quantile(0.95), "abs_gap_max": g.max(),
         "kalshi_spread_mean": (df["ask_k"] - df["bid_k"]).mean(),
     }
-    for name in ["nofee", "fee", "fee_spread"]:
+    for name in ["nofee", "fee", "fee_spread", "fee_spread_doc"]:
         flag = df[f"profit_{name}"] > 0
         runs = arb.episodes(df["ts"].tolist(), flag.tolist())
         out[f"arb_share_{name}"] = flag.mean()
@@ -180,7 +184,8 @@ def main() -> None:
             "|g| 95% 分位": f"{100 * a.quantile(0.95):.2f}", "|g| 最大": f"{100 * a.max():.1f}",
             "Kalshi 买卖价差均值": f"{100 * (g['ask_k'] - g['bid_k']).mean():.2f}",
         }
-        for key, label in [("nofee", "不扣费"), ("fee", "扣费后"), ("fee_spread", "扣费+半价差")]:
+        for key, label in [("nofee", "不扣费"), ("fee", "扣费后"), ("fee_spread", "扣费+半价差"),
+                           ("fee_spread_doc", "扣费+半价差，选举费率 0.05")]:
             flag = g[f"profit_{key}"] > 0
             runs = [r for pid, d in g.groupby("pair_id") for r in arb.episodes(d["ts"].tolist(), (d[f"profit_{key}"] > 0).tolist())]
             row[f"套利时间占比（{label}）"] = f"{flag.mean():.2%}"
@@ -228,7 +233,9 @@ def main() -> None:
         f"配对 {len(stats)} 对（配对表 `data/matched_events.csv` 共 {len(matched)} 对），每小时一个观测，共 {len(all_rows):,} 个小时。",
         "价差 g = Kalshi 中间价 − Polymarket 中间价，单位美分。",
         "套利口径：一边买 YES、另一边买 NO，两腿总成本 < 1 美元。Kalshi 一腿按当时的买一 / 卖一成交；",
-        f"Polymarket 没有历史盘口，按中间价成交，另给一个每腿多付 {100 * HALF_SPREAD:.1f} 美分（半个价差）的版本。",
+        f"Polymarket 没有历史盘口，按中间价成交，另给一个每腿多付 {100 * HALF_SPREAD:.1f} 美分（半个价差）的版本，",
+        "以及在此基础上把选举类的 Polymarket 费率从市场字段的 0.01 换成官方费率文档的 0.05 的版本。",
+        "用真实成交价做的检验见 `p4_executable.md`。",
         "",
         "## 汇总",
         "",

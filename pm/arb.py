@@ -17,12 +17,13 @@ import pandas as pd
 from pm.bias import KALSHI_FEE_COEF
 
 
-def align(kalshi_rows: list[dict], polymarket_rows: list[dict], *, bucket_seconds: int = 1800,
-          max_gap_hours: int = 3) -> pd.DataFrame:
+def align(kalshi_rows: list[dict], polymarket_rows: list[dict], *, max_gap_hours: int = 3) -> pd.DataFrame:
     """对齐到 Kalshi 的小时网格。
 
-    Kalshi 的 ts 是小时 K 线的结束时刻 t；Polymarket 取 [t − bucket, t) 这个桶，
-    缺的话向前找，最多用 max_gap_hours 小时之前的值；Kalshi 的报价也同样最多前向填充这么久。
+    Kalshi 的 ts 是小时 K 线的结束时刻 t，报价是 t 时刻的买一 / 卖一。
+    Polymarket 序列里时间戳为 t 的点就是 t 时刻的价格（实测：与 as_of=t 的查询结果、
+    与 Kalshi 同一时刻的报价都吻合），所以两边直接按同一个 t 对齐，不做平移。
+    某一侧在 t 没有值时向前找，最多用 max_gap_hours 小时之前的值，绝不使用 t 之后的值。
     返回列：ts、bid_k、ask_k、mid_k、p_p、gap = mid_k − p_p；任一侧缺失的时刻丢掉。
     """
     k = pd.DataFrame(kalshi_rows, columns=["ts", "yes_bid", "yes_ask", "last"])
@@ -31,7 +32,7 @@ def align(kalshi_rows: list[dict], polymarket_rows: list[dict], *, bucket_second
         return pd.DataFrame(columns=["ts", "bid_k", "ask_k", "mid_k", "p_p", "gap"])
     grid = np.arange(k["ts"].min(), k["ts"].max() + 1, 3600)
     k = k.set_index("ts").reindex(grid)[["yes_bid", "yes_ask"]].ffill(limit=max_gap_hours)
-    p = p.assign(ts=p["ts"] + bucket_seconds).sort_values("ts")  # 桶的终点
+    p = p.sort_values("ts")
     p = pd.merge_asof(
         pd.DataFrame({"ts": grid}), p, on="ts", direction="backward", tolerance=max_gap_hours * 3600
     ).set_index("ts")
@@ -82,3 +83,51 @@ def episodes(ts, flag, step: int = 3600) -> list[int]:
     if run:
         lengths.append(run)
     return lengths
+
+
+def common_window(kalshi_open_ts: int, kalshi_close_ts: int, pm_start_ts: int, pm_end_ts: int,
+                  pm_closed_ts: int, days: int) -> tuple[int, int]:
+    """一对市场共同的"最后 days 天"，两端对齐到整点，返回 (start, end)。
+
+    end = min(Kalshi close_time, Polymarket min(endDate, closedTime))；
+    start 不早于任何一边的开盘时间。
+    """
+    end = min(int(kalshi_close_ts), int(pm_end_ts), int(pm_closed_ts))
+    end -= end % 3600
+    start = max(end - days * 86400, int(kalshi_open_ts), int(pm_start_ts))
+    start += -start % 3600
+    return start, end
+
+
+def yes_equivalent(trades: pd.DataFrame) -> pd.DataFrame:
+    """把 Polymarket 的 taker 成交换算成 YES 合约的口径。
+
+    taker 买 YES（价 x）或卖 NO（价 q，x = 1 − q）：成交在 YES 的卖一侧，说明当时 YES 能以 x 买到；
+    taker 卖 YES（价 x）或买 NO（价 q，x = 1 − q）：成交在 YES 的买一侧，说明当时 NO 能以 1 − x 买到。
+    返回列：ts、yes_price、at_ask（True = 卖一侧）、size。
+    """
+    is_yes = trades["outcome_index"] == 0
+    buy = trades["side"] == "BUY"
+    return pd.DataFrame(
+        {
+            "ts": trades["ts"].to_numpy(),
+            "yes_price": np.where(is_yes, trades["price"], 1 - trades["price"]),
+            "at_ask": np.where(is_yes, buy, ~buy),
+            "size": trades["size"].to_numpy(),
+        }
+    )
+
+
+def executable_profit(yes_price, at_ask, bid_k, ask_k, *, kalshi_fee_multiplier: float = 1.0,
+                      polymarket_fee_rate: float = 0.0, with_fees: bool = True) -> np.ndarray:
+    """按 Polymarket 的真实成交价配 Kalshi 当时的买一 / 卖一，两腿套利每份合约的利润。
+
+    成交在 YES 卖一侧（价 x）：Polymarket 买 YES 付 x，Kalshi 买 NO 付 1 − bid_k；
+    成交在 YES 买一侧（价 x）：Polymarket 买 NO 付 1 − x，Kalshi 买 YES 付 ask_k。
+    """
+    x, at_ask = np.asarray(yes_price, float), np.asarray(at_ask, bool)
+    p_leg = np.where(at_ask, x, 1 - x)
+    k_leg = np.where(at_ask, 1 - np.asarray(bid_k, float), np.asarray(ask_k, float))
+    fee_k = KALSHI_FEE_COEF * kalshi_fee_multiplier if with_fees else 0.0
+    fee_p = polymarket_fee_rate if with_fees else 0.0
+    return 1 - (p_leg + k_leg + fee_k * k_leg * (1 - k_leg) + fee_p * p_leg * (1 - p_leg))

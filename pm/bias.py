@@ -42,7 +42,7 @@ def calibration_regression(p, y, cluster, w=None, eps: float = 0.005) -> dict:
 
     beta = np.array([0.0, 1.0])
     for _ in range(100):  # 牛顿法
-        mu = 1 / (1 + np.exp(-X @ beta))
+        mu = 1 / (1 + np.exp(-np.clip(X @ beta, -30, 30)))
         grad = X.T @ (w * (y - mu))
         H = X.T @ (X * (w * mu * (1 - mu))[:, None])
         step = np.linalg.solve(H, grad)

@@ -180,7 +180,8 @@ def price_history(
 ) -> list[dict]:
     """token 在 [start_ts, end_ts) 内的价格序列，[{'ts', 'price'}]，按时间升序。
 
-    ts 是桶的起点；价格是买卖报价的中间价（实测，见 README 的数据说明）。
+    时间戳为 t 的点是 t 时刻的价格（实测与 as_of=t 的查询结果一致），不是 [t, t+桶宽) 的收盘价；
+    价格是买卖报价的中间价（实测，见 README 的数据说明）。
     接口规定显式时间窗最长 15 天，这里按 14 天一段去取，每段再沿 next_cursor 翻页。
     已结算的市场，序列末尾会多出一个"结算点"（赔付 0 或 1，resolution_seconds = 0），
     它不是市场价格，这里只保留 resolution_seconds 等于桶宽的点。
@@ -205,3 +206,40 @@ def price_history(
                 break
         lo = hi
     return [{"ts": ts, "price": points[ts]} for ts in sorted(points)]
+
+
+def trades(
+    condition_id: str,
+    since_ts: int,
+    *,
+    max_pages: int = 25,
+    cache_dir: str | Path | None = None,
+) -> list[dict]:
+    """一个市场的逐笔成交（每笔只出现一次，站在 taker 一侧），从新到旧，直到早于 since_ts 或翻满 max_pages 页。
+
+    返回 [{'ts', 'price', 'size', 'side', 'outcome_index'}]，按时间升序。
+    side 是 taker 的方向（BUY / SELL），outcome_index 0 是第一个结果（YES）。
+    已结算市场的成交记录不会再变，所以可以放心缓存。
+    """
+    cache_dir = Path(cache_dir) if cache_dir is not None else RAW_DIR / "trades"
+    rows, cursor = [], ""
+    for _ in range(max_pages):
+        params = {"condition": condition_id, "limit": 1000}
+        if cursor:
+            params["cursor"] = cursor
+        page = cached_get_json(f"{DATA}/v2/trades", params, cache_dir=cache_dir)
+        data = page.get("data") or []
+        rows.extend(
+            {
+                "ts": int(t["timestamp"]),
+                "price": float(t["price"]),
+                "size": float(t["size"]),
+                "side": t["side"],
+                "outcome_index": int(t["outcome_index"]),
+            }
+            for t in data
+        )
+        cursor = (page.get("pagination") or {}).get("next_cursor") or ""
+        if not cursor or not data or min(int(t["timestamp"]) for t in data) < since_ts:
+            break
+    return sorted((r for r in rows if r["ts"] >= since_ts), key=lambda r: r["ts"])

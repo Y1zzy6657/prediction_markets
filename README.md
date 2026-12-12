@@ -1,98 +1,188 @@
-# prediction_markets：预测市场的价格算不算好概率
+# Are prediction-market prices probabilities? Kalshi and Polymarket, November 2026
 
-> 状态：需求文档（代码你自己写）。预计 2–3 周。
-> 一句话目标：用 Kalshi 和 Polymarket 已结算市场的公开数据，检验"价格 = 概率"成不成立：整体校准如何、有没有系统性偏差（热门低估、冷门高估）、跨平台同一事件的价差扣费后还剩多少。
-> **只做数据研究，不下单。** 想实盘的话，先查清楚平台规定和 F-1 身份的限制。
+**1. Close to resolution, yes.** One hour before close the calibration slope is 1.06 on Kalshi and 1.03 on Polymarket (both 95% intervals contain 1; joint test of perfect calibration p = 0.31 and 0.77), with Brier scores of 0.110 and 0.148. On the same markets, the Brier score gets 0.045–0.073 worse when you look 7 days earlier instead of 1 hour.
 
-## 为什么做
-- QT 面试的核心就是概率和定价，这个项目直接讲"市场价格里的概率有多准"
-- 你原来列的五个项目里，只剩它还没做
-- 题材新，跟前三个项目也不重复
+**2. I found no systematic bias that survives scrutiny.** The only overall slope whose interval excludes 1 is Kalshi at 30 days (1.30, interval 1.06–1.53). Polymarket's apparent overpricing of YES at 7 and 30 days comes from quote midpoints of markets nobody had traded yet (59% of the mid-range quotes I checked had no prior trade). A recalibration model beat the raw market price out of sample in 0 of 16 platform × horizon × model cells.
 
-## 数据（12 月 11 日实测都能免费访问，不需要 API key）
+**3. The two platforms agree to about 1 cent.** Over 42 matched pairs and 23,593 hours, the median absolute gap is 1¢, the 95th percentile 3¢, the maximum 5¢. Priced at real Polymarket trades against Kalshi's quotes, 30% of 136,757 trades left a positive two-leg margin after both platforms' fees, averaging 0.65¢ per $1 contract; only 6% left more than 1¢ (21% and 2% if Polymarket's documented election fee applies).
 
-**Kalshi**：`https://api.elections.kalshi.com/trade-api/v2`
-- `GET /markets?status=settled`：已结算市场，带 `result`（yes/no）、`close_time`、`volume_fp`、`event_ticker` 等字段；用 `cursor` 翻页
-- `GET /markets/trades?ticker=...`：逐笔成交，`yes_price_dollars` 就是 YES 的成交价
-- K 线：`/series/{series}/markets/{ticker}/candlesticks`，参数看官方文档
-- 有限流，实测会返回 429：必须做指数退避重试，结果缓存到本地
-- **要过滤掉组合市场**：ticker 以 `KXMVE` 开头的是多腿组合（parlay），不是单一事件的二元合约
+[中文版 README](README.zh-CN.md) · Data fetched 2026-12-12 (UTC) from the public Kalshi and Polymarket APIs. Research only: no orders, no accounts, no API keys.
 
-**Polymarket**：
-- `https://gamma-api.polymarket.com/markets?closed=true`：已结束的市场，含 `outcomes`、`outcomePrices`、`clobTokenIds`、`endDate`、`category`
-- 历史价格：CLOB 的 `prices-history` 接口（`market=<token_id>`），参数动手前看文档确认
+---
 
-## 目录结构（建议）
+## What was tested
+
+A binary contract pays $1 if the event happens. If the market is efficient and traders are roughly risk neutral, the price *p* at some time before resolution should equal the probability of YES. Three checks:
+
+1. **Calibration**: among contracts priced near *p*, does a share *p* resolve YES?
+2. **Systematic bias**: are longshots overpriced and favourites underpriced, and does buying the cheap side make money after fees?
+3. **Law of one price**: when Kalshi and Polymarket list the same event, how far apart are the prices, and is anything left after fees?
+
+## Data
+
+| | Kalshi | Polymarket |
+|---|---|---|
+| Markets closing in November 2026 (UTC) | 3,138,870 (multi-leg `KXMVE` combos excluded) | 1,006,275 |
+| Sampling frame: binary, settled, traded, lived ≥ 1 hour | 863,073 | 341,355 |
+| Markets sampled | 8,587 | 10,918 |
+| Usable price observations (1h / 1d / 7d / 30d before close) | 2,270 / 1,856 / 1,319 / 940 | 10,633 / 8,771 / 5,377 / 2,243 |
+| Price used | last trade before T − τ | quote midpoint at T − τ |
+
+- **Sampling.** Listing every market is cheap, but a price lookup costs one request per market per horizon and Kalshi allows about 4 unauthenticated requests per second. So prices were fetched for a stratified random sample: strata are category × lifetime bucket, at most 300 markets per stratum on Kalshi and 500 on Polymarket, seed 20261211. Every estimate is weighted by (stratum size) / (number sampled), so it describes the whole frame, not the sample.
+- **Reference time T.** Kalshi: `close_time`. Polymarket: the earlier of `endDate` and `closedTime`. A price is "usable" if it is no older than max(1 hour, τ/4) at T − τ.
+- **Uncertainty.** Markets in the same event are not independent (the brackets of one temperature market resolve together). All intervals are 95% bootstrap intervals that resample whole events, 1,000 draws; regression standard errors are clustered by event.
+
+Details and per-category tables: [`results/p1_overview.md`](results/p1_overview.md).
+
+## 1. Calibration
+
+![Reliability diagrams](figures/p2_reliability.png)
+
+| Platform | Horizon | Markets | Events | Brier [95% interval] | Slope *b* [95% interval] | p-value, a = 0 and b = 1 |
+|---|---|---|---|---|---|---|
+| Kalshi | 1 hour | 2,270 | 1,510 | 0.110 [0.095, 0.128] | 1.06 [0.83, 1.28] | 0.31 |
+| Kalshi | 1 day | 1,856 | 1,168 | 0.139 [0.099, 0.180] | 1.09 [0.70, 1.49] | 0.051 |
+| Kalshi | 7 days | 1,319 | 710 | 0.121 [0.103, 0.140] | 1.01 [0.83, 1.18] | 0.088 |
+| Kalshi | 30 days | 940 | 501 | 0.106 [0.090, 0.124] | 1.30 [1.06, 1.53] | 0.012 |
+| Polymarket | 1 hour | 10,633 | 4,725 | 0.148 [0.141, 0.155] | 1.03 [0.92, 1.15] | 0.77 |
+| Polymarket | 1 day | 8,771 | 3,884 | 0.155 [0.147, 0.164] | 1.13 [0.98, 1.27] | 0.044 |
+| Polymarket | 7 days | 5,377 | 1,739 | 0.168 [0.156, 0.179] | 1.20 [0.94, 1.45] | < 0.001 |
+| Polymarket | 30 days | 2,243 | 771 | 0.107 [0.095, 0.121] | 0.92 [0.78, 1.07] | < 0.001 |
+
+The slope comes from the calibration regression
+
+```math
+\Pr(y = 1) = \sigma\bigl(a + b \cdot \operatorname{logit}(p)\bigr)
 ```
-prediction_markets/
-  pm/kalshi.py  pm/polymarket.py   # 抓数据 + 缓存 + 退避重试
-  pm/panel.py                      # 统一成一张表
-  pm/calibration.py                # Brier、可靠性图、分解
-  pm/bias.py                       # 偏差回归
-  pm/arb.py                        # 跨平台配对
-  data/matched_events.csv          # 手工配对表（进 git）
-  experiments/ tests/ figures/ results/
+
+where perfect calibration is a = 0, b = 1, and b > 1 means prices are not extreme enough (longshots overpriced).
+
+Rows of this table are not comparable down the page, because each horizon has a different set of markets (only long-lived markets have a price 30 days out). Holding the markets fixed:
+
+![Brier score of the same markets at three horizons](figures/p2_brier_by_tau.png)
+
+| Platform | Same markets | Brier at 1 hour | at 1 day | at 7 days | 7 days minus 1 hour [95% interval] |
+|---|---|---|---|---|---|
+| Kalshi | 242 | 0.107 | 0.155 | 0.180 | +0.073 [+0.034, +0.109] |
+| Polymarket | 5,280 | 0.123 | 0.128 | 0.168 | +0.045 [+0.034, +0.057] |
+
+Prices do get more accurate as resolution approaches. Full tables, the Murphy decomposition and per-category results: [`results/p2_summary.md`](results/p2_summary.md).
+
+## 2. Systematic bias
+
+![Calibration slope by horizon](figures/p3_slope.png)
+
+**Favourite–longshot bias.** Seven of the eight overall slopes have intervals that contain 1. The exception is Kalshi 30 days before close (1.30). In the tails the direction is the classic one on both platforms: contracts priced under 5¢ won 1–2¢ less often than priced at the 1-day and 7-day horizons (Kalshi 1 day: 2 winners out of 531 at an average price of 2.2¢), and Polymarket contracts priced above 95¢ won about 2–3¢ more often. I do not read this as a trading edge. The whole effect is the size of one price tick, Kalshi's number is a last trade and Polymarket's is a midpoint, so the price you could actually have traded at is not observed, and the effective sample sizes in Kalshi's tail cells are small (between 8 and 82).
+
+**Polymarket's "YES is overpriced" result is a quoting artefact.** At 7 and 30 days the intercept is clearly negative (a = −0.39 and −0.53). It is concentrated in low-volume markets (30 days: a = −0.95 in the low-volume half, −0.21 and not significant in the high-volume half). Polymarket's price history is the bid–ask midpoint, and a market nobody trades yet can sit at bid 1¢ / ask 99¢, a midpoint of 50¢. I drew 400 observations priced between 0.30 and 0.60 and looked up their trade history:
+
+| Trades before the observation | Share | Mean midpoint | YES actually won |
+|---|---|---|---|
+| None at all | 59% | 0.463 | 26% |
+| Some, last one over 24 hours earlier | 18% | 0.423 | 27% |
+| A trade within 24 hours | 22% | 0.428 | 47% |
+
+Where the price is backed by recent trading, it is not biased in this sample.
+
+**Returns after fees.** [`results/p3_summary.md`](results/p3_summary.md) lists, for each price bin, the average return of buying YES or NO and holding to resolution, net of the taker fee. Away from the tails the intervals are wide and almost all contain zero.
+
+![Returns by price bin](figures/p3_returns_by_bin.png)
+
+**Can a model beat the price?** I fitted the calibration regression (with and without per-category intercepts) on events resolving before 16 November and scored it on events resolving after. The Brier skill score
+
+```math
+\mathrm{BSS} = 1 - \frac{\mathrm{BS}_{\text{model}}}{\mathrm{BS}_{\text{market}}}
 ```
 
-## 分步任务
+has an interval containing zero in all 16 platform × horizon × model cells ([`results/p5_summary.md`](results/p5_summary.md)). The largest point estimate is +8.6% (Kalshi, 1 day) with an interval of −15% to +26%.
 
-### P1 数据面板
-要求：一行对应 (市场 $i$, 距结算时间 $\tau$)，字段包括：平台、市场 id、事件 id、类别、$\tau$、该时刻 YES 价格 $p_{i,\tau}$、累计成交量、结果 $y_i \in \{0,1\}$。
-- $\tau \in \{1\text{h}, 1\text{d}, 7\text{d}, 30\text{d}\}$。$p_{i,\tau}$ 取 $close\_time - \tau$ 之前最后一笔成交价；那之前没有成交就记为缺失，不要插值
-- 只保留结果明确的二元市场；作废、退款的单独统计
+![Out-of-sample skill of the recalibration model](figures/p5_bss.png)
 
-验收：
-- [ ] Kalshi 至少几千个市场（过滤后），Polymarket 至少一千个
-- [ ] 一张数据概览表：各平台、各类别的市场数和成交量分布
-- [ ] 测试：$p \in [0,1]$；每个市场的 $y$ 唯一；不能用结算之后的价格
+## 3. Cross-platform gaps
 
-### P2 校准
-指标（$N$ 个市场，固定 $\tau$）：
-$$ \mathrm{BS} = \frac{1}{N}\sum_i (p_i - y_i)^2,\qquad \mathrm{LL} = -\frac{1}{N}\sum_i \big[y_i\ln p_i + (1-y_i)\ln(1-p_i)\big] $$
-Murphy 分解（按价格分 $K$ 个箱，$\bar p_k$、$\bar y_k$ 是箱内均值，$\bar y$ 是总均值）：
-$$ \mathrm{BS} \approx \underbrace{\sum_k \tfrac{n_k}{N}(\bar p_k - \bar y_k)^2}_{\text{可靠性 REL}} - \underbrace{\sum_k \tfrac{n_k}{N}(\bar y_k - \bar y)^2}_{\text{分辨力 RES}} + \underbrace{\bar y(1-\bar y)}_{\text{不确定性 UNC}} $$
+44 pairs of markets on the same event were matched by hand and are listed with both platforms' settlement rules in [`data/matched_events.csv`](data/matched_events.csv): 15 Senate races, 11 governor races, control of the House and Senate, 4 Fed decisions and 12 NFL games. Two Fed pairs were dropped because Kalshi's bid was zero almost throughout. All 44 pairs resolved the same way on both platforms.
 
-验收：
-- [ ] 可靠性图：$\bar y_k$ 对 $\bar p_k$，误差棒用 **按事件聚类的 bootstrap**（同一事件下的多个市场高度相关，不能当成独立样本）
-- [ ] BS、LL、REL、RES 按平台 × 类别 × $\tau$ 列表
-- [ ] 结论：哪里校准好、哪里差；$\tau$ 越小是不是越准
+![Distribution of the gap](figures/p4_gap_distribution.png)
 
-### P3 系统性偏差
-模型（校准回归）：
-$$ \Pr(y_i = 1) = \sigma\big(a + b\,\mathrm{logit}(p_i)\big) $$
-完美校准是 $a=0,\ b=1$。$b>1$ 说明价格不够极端（低估了确定性），$b<1$ 说明价格过于极端。热门低估、冷门高估（favourite–longshot bias）的表现是低价合约的实际胜率低于价格。
+With the gap defined as Kalshi's bid–ask midpoint minus Polymarket's midpoint, sampled hourly over the last 30 days (7 days for NFL):
 
-按箱算买 YES 的平均收益：$\overline{y - p}$。要扣掉手续费：Kalshi 的费率公式目前形如 $\lceil 0.07\cdot C\cdot P(1-P)\rceil$（单位美分，以官网为准）；Polymarket 按其当前规则算。
+| | All | Senate | Governor | Congress | Fed | NFL |
+|---|---|---|---|---|---|---|
+| Pairs | 42 | 15 | 11 | 2 | 2 | 12 |
+| Hours | 23,593 | 10,782 | 7,899 | 1,442 | 1,442 | 2,028 |
+| Median absolute gap (¢) | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0.00 |
+| Mean absolute gap (¢) | 1.09 | 1.15 | 1.24 | 1.14 | 0.73 | 0.40 |
+| 95th percentile (¢) | 3.00 | 3.00 | 3.00 | 2.25 | 2.00 | 1.00 |
+| Maximum (¢) | 5.0 | 5.0 | 5.0 | 4.0 | 4.0 | 2.5 |
 
-验收：
-- [ ] $a$、$b$ 的估计和聚类标准误，按平台、类别、成交量高低分组
-- [ ] 图：每个价格箱的平均收益（扣费前、扣费后），带置信区间
-- [ ] 一段结论：偏差存不存在，扣费后还剩不剩
+**Is anything left after fees?** An arbitrage buys YES on one platform and NO on the other; one leg pays $1, so it profits if the two legs cost less than $1 in total. Polymarket has no historical order book, so I priced its leg two ways.
 
-### P4 跨平台价差
-要求：
-- 手工配对 30–50 个两边都有的同一事件（美联储议息、CPI、选举、体育等），写进 `matched_events.csv`，**并写明两边结算规则有没有差异**
-- 价差时间序列 $g_t = p^{K}_t - p^{P}_t$
-- 套利条件：在 A 买 YES、在 B 买 NO，成本 $p^A + (1-p^B) + \text{fees} < 1$ 才有无风险利润（前提是结算规则完全一致）
+*Hourly, at the midpoint plus an assumed half-spread of 0.5¢* (Polymarket's spread measured from trades is about 1¢): the two legs cost less than $1 after fees in 18% of hours, in runs lasting 7.7 hours on average, for an average margin of 0.36¢. NFL games: never.
 
-验收：
-- [ ] $|g_t|$ 的分布；扣费后满足套利条件的时间占比、平均持续多久
-- [ ] 讨论：为什么价差没被套掉（资金跨平台的成本、结算规则风险、额度限制、资金占用到结算日）
+*At real trade prices.* Every Polymarket taker trade shows a price that was actually available at that moment. For the 28 election pairs I paired each of 136,757 trades with Kalshi's best bid and ask from the minute before and the minute after, and counted a margin only if it was positive against both quotes:
 
-### P5（可选）再校准模型
-- 用时间较早的一半数据拟合 P3 的回归（可加入类别、$\tau$、成交量等特征），在较晚的一半上测试
-- Brier 技能分 $\mathrm{BSS} = 1 - \mathrm{BS}_{model}/\mathrm{BS}_{market}$；检验修正后的概率能不能超过市场价格本身
+| Margin per $1 contract after both fees | Share of trades | If Polymarket's election fee is 0.05 |
+|---|---|---|
+| above 0 | 29.9% | 21.1% |
+| above 0.5¢ | 15.5% | 9.7% |
+| above 1¢ | 6.2% | 2.4% |
+| above 2¢ | 0.9% | 0.3% |
 
-验收：
-- [ ] 样本外 BSS 和置信区间；不显著就如实写
+The average positive margin is 0.65¢, and the median over all trades is −1.28¢. 92% of the positive cases go the same way: Polymarket's bid for the favourite is above Kalshi's ask.
 
-### P6 收尾
-- [ ] README.md（英文）+ README.zh-CN.md，前三行写清楚结论
-- [ ] 原始抓取数据不进 git，只提交配对表和汇总结果；写明数据来源和抓取日期
-- [ ] 推到 GitHub，主页 README 加一行
+**Why it is not free money.** The margin is a few tenths of a cent, and the costs left out are the same size:
 
-## 常见的坑
-- 幸存者偏差：只抓"热门"市场会偏向高成交量；抓数据时要按时间段全量翻页
-- 一个事件下有多个互斥市场（比如多个区间）：它们的概率加起来应该约等于 1，这本身也可以检验
-- 成交稀少的市场，"最后成交价"可能已经过时很久；要记录这个价格离 $\tau$ 时刻有多远，太远的剔除
-- 限流：先把原始 JSON 存到本地，后面所有分析都从缓存读
+- **Different settlement rules.** Kalshi's election contracts pay if the party's candidate is *sworn in*; Polymarket's pay on who *wins the election* as called by AP, Fox and NBC. If a winner never takes office, both legs of the trade can lose.
+- **Capital on two platforms.** Each pair ties up about $1 for days or weeks, in dollars on one side and USDC on the other, with no netting between them.
+- **Depth.** Kalshi's quote size is not in the data, so I do not know how many contracts were available at the quoted price.
+- **Fee uncertainty.** Each election market's own `feeSchedule.rate` field says 0.01, while Polymarket's fee documentation lists elections at 0.05. I report both.
+
+Fees also explain the direction. Kalshi's taker fee is 0.07 × p × (1 − p) per contract, up to 1.75¢ at p = 0.5, so a gap smaller than that cannot be closed by a taker. Full results: [`results/p4_summary.md`](results/p4_summary.md), [`results/p4_executable.md`](results/p4_executable.md).
+
+![Example pairs](figures/p4_gap_examples.png)
+
+## Limitations
+
+- **One month.** November 2026 includes the US midterms. Nothing here says the same numbers hold in another month.
+- **The two platforms' prices are not the same kind of number.** Kalshi's is the last trade, which can be stale: only 26% of sampled Kalshi markets had a trade recent enough to count one hour before close, so the Kalshi results describe its more actively traded markets. Polymarket's is a midpoint, which exists even when nobody trades.
+- **Small effective samples on Kalshi.** Weights vary a lot across strata; the Kalshi 1-day estimate has an effective sample size of 87.
+- **Volume is the final total**, known only after the fact. It is used to describe and split the sample, never as a trading signal.
+- **Fees.** Kalshi's 0.07 coefficient is taken from the worked example in Kalshi's API documentation, because the fee schedule PDF could not be downloaded automatically. Fee rounding and maker fees are ignored. Series-specific fee multipliers come from the API.
+- **Excluded markets.** Voided, non-binary and scalar-settled markets (19,787 on Kalshi), markets with no volume (70% of Kalshi's) and markets that lived under an hour are outside the frame.
+- **Reliability term.** The binned REL statistic is biased upward in small samples, more so inside the bootstrap, so its interval can sit above the point estimate. Inference on calibration should use the regression.
+- **Pairs.** 44 hand-matched pairs from five templates is a small, liquid, US-centric set.
+
+## Reproducing
+
+```bash
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pytest -q                        # 58 tests
+.venv/bin/python experiments/01_fetch_kalshi_markets.py
+.venv/bin/python experiments/02_fetch_polymarket_markets.py
+.venv/bin/python experiments/03_fetch_kalshi_prices.py   # about 2 hours: rate limited
+.venv/bin/python experiments/04_fetch_polymarket_prices.py
+.venv/bin/python experiments/05_build_panel.py
+.venv/bin/python experiments/06_calibration.py
+.venv/bin/python experiments/07_bias.py
+.venv/bin/python experiments/08_pair_candidates.py
+.venv/bin/python experiments/09_cross_platform.py
+.venv/bin/python experiments/10_executable_check.py
+.venv/bin/python experiments/11_recalibration.py
+.venv/bin/python experiments/12_midpoint_check.py
+```
+
+Every HTTP response is cached under `data/raw/` (not in git, about 1 GB), with exponential backoff on 429 and 5xx. An interrupted fetch resumes from the cache, and the analysis scripts make no network requests once the cache is full. Results will differ if you fetch on a later date, because Kalshi moves older markets to a separate historical tier and Polymarket drops fine-grained price history after 60 to 90 days.
+
+```
+pm/            library: HTTP + cache, the two API clients, sampling, calibration, bias, arbitrage maths
+experiments/   numbered scripts, run in order
+tests/         pytest suite (no network)
+data/          matched_events.csv (in git); raw/ (cache, not in git)
+results/       summary tables and write-ups, one per step
+figures/       charts
+docs/          the original project brief (Chinese)
+```
+
+**Sources.** Kalshi Trade API v2 (`api.elections.kalshi.com/trade-api/v2`): markets, series, trades, historical trades, candlesticks. Polymarket Gamma API (`gamma-api.polymarket.com`): markets. Polymarket Data API (`data-api.polymarket.com/v2`): price history and trades. Fee rules: docs.kalshi.com and docs.polymarket.com, read on 2026-12-11.
+
+This is a statistics project, not investment advice.

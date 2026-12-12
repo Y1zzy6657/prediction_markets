@@ -112,26 +112,59 @@ def plot_reliability(rel: pd.DataFrame, sc: pd.DataFrame) -> None:
     plt.close(fig)
 
 
-def plot_brier(sc: pd.DataFrame) -> None:
+def balanced(panel: pd.DataFrame, taus: list[str], seed: int = 0) -> pd.DataFrame:
+    """同一批市场在不同 τ 的 Brier 分数。
+
+    各 τ 的样本本来不是同一批市场（τ = 30d 只含存续 30 天以上的市场），直接比较会混进市场构成的差别。
+    这里只留在 taus 里每个 τ 都有可用价格的市场，再比较；差值的区间用按事件聚类的配对自助法。
+    返回每个平台 × τ 一行：BS、区间，以及 BS(τ) − BS(最短 τ) 和它的区间。
+    """
+    rows = []
+    for platform in PLATFORMS:
+        g = panel[(panel["platform"] == platform) & panel["tau"].isin(taus)]
+        wide = g.pivot(index="market_id", columns="tau", values="price").dropna()
+        if len(wide) < MIN_N:
+            continue
+        meta = g.drop_duplicates("market_id").set_index("market_id").loc[wide.index, ["y", "weight", "event_id"]]
+        y, w = meta["y"].to_numpy(float), meta["weight"].to_numpy(float)
+        contrib = np.column_stack([w * (wide[t].to_numpy() - y) ** 2 for t in taus] + [w])
+        per = calibration.cluster_totals(contrib, meta["event_id"].to_numpy())
+        tot = per.sum(axis=0)
+        boot = calibration.bootstrap_totals(per, N_BOOT, seed)
+        bs, bs_boot = tot[:-1] / tot[-1], boot[:, :-1] / boot[:, -1:]
+        for j, t in enumerate(taus):
+            d = bs_boot[:, j] - bs_boot[:, 0]
+            rows.append({
+                "platform": platform, "set": "+".join(taus), "tau": t, "n": len(wide),
+                "n_events": meta["event_id"].nunique(), "n_eff": w.sum() ** 2 / (w ** 2).sum(),
+                "BS": bs[j], "BS_lo": np.quantile(bs_boot[:, j], 0.025), "BS_hi": np.quantile(bs_boot[:, j], 0.975),
+                "diff": bs[j] - bs[0], "diff_lo": np.quantile(d, 0.025), "diff_hi": np.quantile(d, 0.975),
+            })
+    return pd.DataFrame(rows)
+
+
+def plot_brier(bal: pd.DataFrame) -> None:
+    """同一批市场（在 1h、1d、7d 都有可用价格）的 Brier 分数随 τ 的变化。"""
     plotting.apply_style()
     fig, ax = plt.subplots(figsize=(6.4, 4.0))
-    x = np.arange(len(TAU_ORDER))
+    taus = ["1h", "1d", "7d"]
+    x = np.arange(len(taus))
     for k, platform in enumerate(PLATFORMS):
-        s = sc[(sc["platform"] == platform) & (sc["category"] == "all")].set_index("tau").reindex(TAU_ORDER)
+        s = bal[(bal["platform"] == platform) & (bal["set"] == "+".join(taus))].set_index("tau").reindex(taus)
+        if s["BS"].isna().all():
+            continue
         off = (k - 0.5) * 0.06
         err = np.vstack([s["BS"] - s["BS_lo"], s["BS_hi"] - s["BS"]])
+        n = int(s["n"].iloc[0])
         ax.errorbar(x + off, s["BS"], yerr=err, color=COLORS[platform], marker="o", markersize=6, linewidth=2,
-                    markeredgecolor="white", markeredgewidth=0.8, elinewidth=1.4, capsize=3, label=LABELS[platform])
-        last = s["BS"].dropna()
-        if len(last):
-            ax.annotate(LABELS[platform], (x[-1] + off, s["BS"].iloc[-1]), xytext=(8, 0), textcoords="offset points",
-                        va="center", fontsize=9, color=plotting.INK)
-    ax.set_xticks(x, [TAU_LABEL[t] for t in TAU_ORDER])
-    ax.set_xlim(-0.3, len(TAU_ORDER) - 0.3)
+                    markeredgecolor="white", markeredgewidth=0.8, elinewidth=1.4, capsize=3,
+                    label=f"{LABELS[platform]} (same {n:,} markets)")
+    ax.set_xticks(x, [TAU_LABEL[t] for t in taus])
+    ax.set_xlim(-0.3, len(taus) - 0.7)
     ax.set_ylim(bottom=0)
     ax.set_xlabel("Time before close")
     ax.set_ylabel("Brier score (lower is better)")
-    ax.set_title("Prices get more accurate closer to resolution", loc="left")
+    ax.set_title("Brier score of the same markets at three horizons", loc="left")
     ax.legend(loc="upper left")
     fig.savefig(FIGURES / "p2_brier_by_tau.png")
     plt.close(fig)
@@ -147,8 +180,19 @@ def main() -> None:
     rel = reliability(panel)
     sc.to_csv(RESULTS / "p2_scores.csv", index=False, float_format="%.6g")
     rel.to_csv(RESULTS / "p2_reliability.csv", index=False, float_format="%.6g")
+    bal = pd.concat([balanced(panel, ["1h", "1d", "7d"]), balanced(panel, ["1h", "1d", "7d", "30d"])], ignore_index=True)
+    bal.to_csv(RESULTS / "p2_balanced.csv", index=False, float_format="%.6g")
     plot_reliability(rel, sc)
-    plot_brier(sc)
+    plot_brier(bal)
+    bal_fmt = pd.DataFrame({
+        "平台": bal["platform"], "市场集合": bal["set"], "τ": bal["tau"], "n": bal["n"].map("{:,}".format),
+        "事件数": bal["n_events"].map("{:,}".format), "n_eff": bal["n_eff"].round(0).astype(int),
+        "BS [95% CI]": [f"{a:.4f} [{b:.4f}, {c:.4f}]" for a, b, c in zip(bal["BS"], bal["BS_lo"], bal["BS_hi"])],
+        "BS(τ) − BS(1h) [95% CI]": [
+            "–" if t == "1h" else f"{a:+.4f} [{b:+.4f}, {c:+.4f}]"
+            for t, a, b, c in zip(bal["tau"], bal["diff"], bal["diff_lo"], bal["diff_hi"])
+        ],
+    }) if len(bal) else pd.DataFrame()
 
     def fmt(df):
         out = pd.DataFrame(
@@ -173,10 +217,19 @@ def main() -> None:
         "",
         "BS = Brier 分数，LL = 对数损失，REL = 可靠性（越小校准越好），RES = 分辨力，UNC = 不确定性。",
         "全部用抽样权重加权；区间是按事件聚类的 bootstrap（1000 次）。n_eff 是 Kish 有效样本量。",
+        "注意两点：(1) 各 τ 的样本不是同一批市场，跨 τ 比较请看「同一批市场」一节；",
+        "(2) 分箱算出的 REL 有正的小样本偏差（箱内频率的抽样噪声也会被算进去），"
+        "自助法重抽后偏差更大，所以 REL 的区间下界有时会高于点估计。校准好坏的检验以 P3 的回归为准。",
         "",
         "## 各平台合计",
         "",
         fmt(pooled),
+        "",
+        "## 同一批市场在不同 τ 的 Brier 分数",
+        "",
+        "只留在所列每个 τ 都有可用价格的市场；差值的区间是按事件聚类的配对自助法。差值为正表示离结算越远越不准。",
+        "",
+        md_table(bal_fmt) if len(bal) else "（可用市场不足）",
         "",
         f"## 按类别（只列可用市场 ≥ {MIN_N} 的格子）",
         "",
@@ -187,7 +240,7 @@ def main() -> None:
         "![BS 随 τ 变化](../figures/p2_brier_by_tau.png)",
     ]
     (RESULTS / "p2_summary.md").write_text("\n".join(text) + "\n", encoding="utf-8")
-    print("\n".join(text[:8]))
+    print("\n".join(text[:22]))
 
 
 if __name__ == "__main__":

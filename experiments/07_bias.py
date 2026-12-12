@@ -36,6 +36,7 @@ FIGURES = ROOT / "figures"
 PLATFORMS = ["kalshi", "polymarket"]
 MIN_N = 200  # 回归分组里，可用市场少于这个数的不报
 N_BOOT = 1000
+MAX_B = 10  # 斜率超过这个数视为近似完全分离，不报
 
 
 def md_table(df: pd.DataFrame) -> str:
@@ -51,9 +52,11 @@ def fit(g: pd.DataFrame) -> dict | None:
     if len(g) < MIN_N or g["y"].nunique() < 2 or g["price"].nunique() < 5:
         return None
     try:
-        return bias.calibration_regression(g["price"], g["y"], g["event_id"], g["weight"])
+        res = bias.calibration_regression(g["price"], g["y"], g["event_id"], g["weight"])
     except np.linalg.LinAlgError:
         return None
+    # 价格几乎完全区分了结果（近似完全分离）时，b 会发散，这样的估计不报
+    return None if abs(res["b"]) > MAX_B else res
 
 
 def regressions(panel: pd.DataFrame) -> pd.DataFrame:
@@ -124,7 +127,7 @@ def plot_returns(ret: pd.DataFrame) -> None:
     fig.suptitle("Average return of buying YES and holding to resolution, by price bin",
                  x=0.01, ha="left", fontsize=12, fontweight="bold", color=plotting.INK)
     fig.text(0.01, 0.005, "Filled: before fees. Hollow: after the taker fee. Bars: 95% event-clustered bootstrap intervals. "
-             "Prices are last trades, so real fills would also pay the bid-ask spread.", fontsize=8, color=plotting.INK_2)
+             "Kalshi: last trade. Polymarket: quote midpoint. Real fills would also pay the bid-ask spread.", fontsize=8, color=plotting.INK_2)
     fig.tight_layout(rect=(0, 0.02, 1, 0.96))
     fig.savefig(FIGURES / "p3_returns_by_bin.png")
     plt.close(fig)
@@ -135,7 +138,7 @@ def plot_slope(reg: pd.DataFrame) -> None:
     fig, ax = plt.subplots(figsize=(6.4, 4.0))
     x = np.arange(len(TAU_ORDER))
     ax.axhline(1, color=plotting.INK_2, linewidth=1, linestyle=(0, (4, 3)))
-    ax.annotate("b = 1: perfectly calibrated", (x[0] - 0.25, 1), xytext=(0, 4), textcoords="offset points",
+    ax.annotate("b = 1: perfectly calibrated", (x[1] + 0.5, 1), xytext=(0, -5), textcoords="offset points", ha="center", va="top",
                 fontsize=8, color=plotting.INK_2)
     pooled = reg[reg["group_by"] == "all"]
     for k, platform in enumerate(PLATFORMS):
@@ -202,6 +205,10 @@ def main() -> None:
         "",
         "完美校准是 a = 0、b = 1。b > 1 表示价格不够极端（低价合约实际更少赢，即冷门被高估）。",
         "标准误按事件聚类；估计用抽样权重。",
+        f"价格几乎完全区分了结果的格子（|b| > {MAX_B}，例如结算前 1 小时已经接近 0 或 1 的类别）回归会发散，没有列出。",
+        "两个平台的价格口径不同：Kalshi 是 T − τ 之前的最后成交价，Polymarket 是买卖报价的中间价。",
+        "Polymarket 上还没人交易的市场，中间价常常落在 0.5 附近，这会表现为 a < 0（YES 被高估）；",
+        "直接检验见 `p3_midpoint_check.md`，按成交量分组的结果也指向同一件事。",
         "",
         "### 各平台合计",
         "",
