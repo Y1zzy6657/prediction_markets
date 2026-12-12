@@ -171,7 +171,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python experiments/12_midpoint_check.py
 ```
 
-Every HTTP response is cached under `data/raw/` (not in git, about 1 GB), with exponential backoff on 429 and 5xx. An interrupted fetch resumes from the cache, and the analysis scripts make no network requests once the cache is full. Results will differ if you fetch on a later date, because Kalshi moves older markets to a separate historical tier and Polymarket drops fine-grained price history after 60 to 90 days.
+Every HTTP response is cached under `data/raw/` (not in git, about 1 GB), with exponential backoff on 429 and 5xx. An interrupted fetch resumes from the cache, and the analysis scripts make no network requests once the cache is full. Every run that touches the network appends one line to `data/raw/fetch_log.jsonl` with its request count, 429 (rate-limited) count, 5xx and connection errors, in total and per host; `pm.http.summarize_run_log()` adds them up. The log was added on 2026-12-12, so request and rate-limit counts for the earlier fetches were not recorded. Kalshi multi-leg combos (`KXMVE`) are dropped at read time (`kalshi.drop_combo`, `kalshi.read_cached_markets`) and raw pages are kept as returned by default; the November 2026 cache, however, was fetched with `mve_filter=exclude`, so it contains no combos. Results will differ if you fetch on a later date, because Kalshi moves older markets to a separate historical tier and Polymarket drops fine-grained price history after 60 to 90 days.
 
 ```
 pm/            library: HTTP + cache, the two API clients, sampling, calibration, bias, arbitrage maths

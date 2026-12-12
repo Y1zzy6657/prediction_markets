@@ -1,13 +1,18 @@
 """Kalshi 公开行情接口（不需要 API key）。
 
 文档：https://docs.kalshi.com/api-reference/market/get-markets
-本文件目前只有市场列表；成交价和类别在 P1.2 加。
+
+组合市场（ticker 以 KXMVE 开头的多腿 parlay）的处理：抓取时默认不在服务端过滤，原始页原样缓存，
+过滤放在读取的一侧（iter_settled_markets、drop_combo、read_cached_markets）。
+注意：2026-11 那批缓存是当时用 mve_filter=exclude 抓的，里面本来就没有组合市场。
 """
 from __future__ import annotations
 
+import gzip
+import json
 from datetime import datetime
 from pathlib import Path
-from typing import Iterator
+from typing import Iterable, Iterator
 
 from pm.http import cached_get_json, get_json
 
@@ -15,6 +20,16 @@ BASE = "https://api.elections.kalshi.com/trade-api/v2"
 RAW_DIR = Path(__file__).resolve().parents[1] / "data" / "raw" / "kalshi"
 MVE_PREFIX = "KXMVE"  # 多腿组合市场（parlay）的 ticker 前缀
 PAGE_LIMIT = 1000  # /markets 每页上限
+
+
+def is_combo(ticker: str) -> bool:
+    """是不是多腿组合市场（parlay）。这类市场不是单一事件的二元合约，分析时要排除。"""
+    return ticker.startswith(MVE_PREFIX)
+
+
+def drop_combo(markets: Iterable[dict]) -> Iterator[dict]:
+    """读取时的过滤：去掉组合市场，其余原样返回。"""
+    return (m for m in markets if not is_combo(m["ticker"]))
 
 
 def to_ts(iso: str) -> int:
@@ -35,10 +50,13 @@ def iter_markets_closing_between(
     min_close_ts: int,
     max_close_ts: int,
     *,
+    mve_filter: str | None = None,
     cache_dir: str | Path | None = None,
 ) -> Iterator[dict]:
-    """close_time 在 [min_close_ts, max_close_ts]（两端都含）内的全部非组合市场，任何状态。
+    """close_time 在 [min_close_ts, max_close_ts]（两端都含）内的全部市场，任何状态，原样返回。
 
+    mve_filter=None（默认）时不让服务端过滤，组合市场也会抓下来并原样缓存，由读取的一侧去掉；
+    传 "exclude" 则请求里带 mve_filter=exclude（2026-11 那批缓存就是这样抓的，复用它时要传）。
     按官方文档，min_close_ts / max_close_ts 只能和 status=closed 或空 status 搭配，
     所以这里不传 status，是否已结算由调用方按返回的 status 字段判断。
     沿 cursor 翻页，直到 cursor 为空字符串。
@@ -47,9 +65,10 @@ def iter_markets_closing_between(
     params = {
         "min_close_ts": int(min_close_ts),
         "max_close_ts": int(max_close_ts),
-        "mve_filter": "exclude",
         "limit": PAGE_LIMIT,
     }
+    if mve_filter is not None:
+        params["mve_filter"] = mve_filter
     seen_cursors: set[str] = set()
     cursor = ""
     while True:
@@ -57,11 +76,7 @@ def iter_markets_closing_between(
         if cursor:
             page_params["cursor"] = cursor
         page = cached_get_json(f"{BASE}/markets", page_params, cache_dir=cache_dir)
-        for market in page.get("markets", []):
-            # 服务端已经用 mve_filter=exclude 过滤过，这里按前缀再查一遍
-            if market["ticker"].startswith(MVE_PREFIX):
-                continue
-            yield market
+        yield from page.get("markets", [])
         cursor = page.get("cursor") or ""
         if not cursor:
             return
@@ -76,12 +91,53 @@ def iter_settled_markets(
     min_close_ts: int,
     max_close_ts: int,
     *,
+    mve_filter: str | None = None,
     cache_dir: str | Path | None = None,
 ) -> Iterator[dict]:
     """close_time 在窗口内、且已经结算（status == 'finalized'）的非组合市场。"""
-    for market in iter_markets_closing_between(min_close_ts, max_close_ts, cache_dir=cache_dir):
+    raw = iter_markets_closing_between(min_close_ts, max_close_ts, mve_filter=mve_filter, cache_dir=cache_dir)
+    for market in drop_combo(raw):
         if market.get("status") == "finalized":
             yield market
+
+
+MARKET_COLUMNS = [
+    "ticker", "event_ticker", "series", "market_type", "status", "result",
+    "open_time", "close_time", "settlement_ts", "volume_fp", "settlement_value_dollars",
+]
+
+
+def read_cached_markets(cache_dir: str | Path | None = None, *, include_combo: bool = False):
+    """读取函数：把缓存里所有 /markets 原始页整理成一张市场表（pandas DataFrame），不联网。
+
+    - 默认去掉组合市场（KXMVE）；include_combo=True 时保留，用来统计它们。
+    - 同一个 ticker 出现在多页里时只留一行（取抓取时间最晚的那页）。
+    - series 由 event_ticker 推出；类别在 series 上，用 load_series_categories() 再合并。
+    列见 MARKET_COLUMNS；时间列保持接口返回的 ISO 字符串，volume_fp 转成浮点数。
+    """
+    import pandas as pd  # 只有读取时才需要
+
+    cache_dir = Path(cache_dir) if cache_dir is not None else RAW_DIR / "markets"
+    # 一个月有几百万个市场：每个市场只留需要的几列，不留整条原始记录
+    latest: dict[str, tuple[str, dict]] = {}
+    for path in sorted(cache_dir.glob("*.json.gz")):
+        with gzip.open(path, "rt", encoding="utf-8") as f:
+            record = json.load(f)
+        if not record.get("url", "").endswith("/markets"):
+            continue
+        fetched = record.get("fetched_at", "")
+        for m in record["body"].get("markets", []):
+            ticker = m["ticker"]
+            if not include_combo and is_combo(ticker):      # 读取时的过滤
+                continue
+            old = latest.get(ticker)
+            if old is None or fetched >= old[0]:
+                row = {c: m.get(c) for c in MARKET_COLUMNS}
+                row["series"] = series_of(m.get("event_ticker") or "")
+                latest[ticker] = (fetched, row)
+    df = pd.DataFrame([row for _, row in latest.values()], columns=MARKET_COLUMNS)
+    df["volume_fp"] = pd.to_numeric(df["volume_fp"], errors="coerce")
+    return df.sort_values("ticker", ignore_index=True)
 
 
 def load_series_categories(*, cache_dir: str | Path | None = None) -> dict[str, dict]:

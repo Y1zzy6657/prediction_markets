@@ -87,10 +87,7 @@ def main() -> None:
     tmp.replace(INDEX_PATH)
 
     print(f"\n合计 {n_total:,} 个市场，market_id 唯一：{len(seen) == n_total}")
-    print(
-        f"本次运行：网络请求 {http.stats['requests']} 次，"
-        f"重试 {http.stats['retries']} 次，缓存命中 {http.stats['cache_hits']} 次"
-    )
+    print(f"本次运行：{http.summary()}（统计同时追加到 data/raw/fetch_log.jsonl）")
 
 
 if __name__ == "__main__":

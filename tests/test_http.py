@@ -155,3 +155,60 @@ def test_offline_never_hits_network(sleeps, tmp_path):
     http.cached_get_json(URL, {"a": 1}, cache_dir=tmp_path, session=sess)
     assert http.cached_get_json(URL, {"a": 1}, cache_dir=tmp_path, offline=True, session=sess) == {"n": 1}
     assert len(sess.calls) == 1
+
+
+# ------------------------------------------------------------ 请求统计和运行日志
+
+@pytest.fixture
+def fresh_stats(monkeypatch):
+    """每个测试从零开始计数，并且不注册退出回调。"""
+    monkeypatch.setattr(http, "stats", dict.fromkeys(http.STAT_KEYS, 0))
+    monkeypatch.setattr(http, "stats_by_host", {})
+    monkeypatch.setattr(http, "_run", {"started_at": None, "log_registered": True})
+    return http.stats
+
+
+def test_counts_429_5xx_and_connection_errors(sleeps, fresh_stats):
+    session = FakeSession([
+        FakeResponse(429), FakeResponse(503), requests.ConnectionError("断了"),
+        FakeResponse(429), FakeResponse(200, {"ok": 1}),
+    ])
+    http.get_json(URL, session=session)
+    assert fresh_stats == {"requests": 5, "retries": 4, "cache_hits": 0,
+                           "rate_limited": 2, "server_errors": 1, "network_errors": 1}
+    assert http.stats_by_host == {"example.test": {"requests": 5, "retries": 4, "rate_limited": 2,
+                                                    "server_errors": 1, "network_errors": 1}}
+    assert "被限流 429 2 次" in http.summary()
+
+
+def test_run_log_appends_one_line_per_run(sleeps, fresh_stats, tmp_path):
+    log = tmp_path / "fetch_log.jsonl"
+    assert http.write_run_log(log) is None and not log.exists()          # 没发过请求：不写
+    http.get_json(URL, session=FakeSession([FakeResponse(429), FakeResponse(200, {})]))
+    http.write_run_log(log)
+    http.write_run_log(log)
+    records = http.read_run_log(log)
+    assert len(records) == 2
+    assert records[0]["requests"] == 2 and records[0]["rate_limited"] == 1
+    assert records[0]["by_host"]["example.test"]["rate_limited"] == 1
+    assert http.summarize_run_log(log) == {"example.test": {"runs": 2, "requests": 4, "retries": 2,
+                                                             "rate_limited": 2, "server_errors": 0,
+                                                             "network_errors": 0}}
+
+
+def test_cache_hits_do_not_count_as_requests(sleeps, fresh_stats, tmp_path):
+    session = FakeSession([FakeResponse(200, {"a": 1})])
+    http.cached_get_json(URL, {"x": 1}, cache_dir=tmp_path, session=session)
+    http.cached_get_json(URL, {"x": 1}, cache_dir=tmp_path, session=session)
+    assert fresh_stats["requests"] == 1 and fresh_stats["cache_hits"] == 1
+
+
+def test_first_request_registers_exit_hook_once(sleeps, monkeypatch):
+    registered = []
+    monkeypatch.setattr(http.atexit, "register", registered.append)
+    monkeypatch.setattr(http, "stats", dict.fromkeys(http.STAT_KEYS, 0))
+    monkeypatch.setattr(http, "stats_by_host", {})
+    monkeypatch.setattr(http, "_run", {"started_at": None, "log_registered": False})
+    for _ in range(3):
+        http.get_json(URL, session=FakeSession([FakeResponse(200, {})]))
+    assert registered == [http.write_run_log]

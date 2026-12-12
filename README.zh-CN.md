@@ -171,7 +171,7 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/python experiments/12_midpoint_check.py
 ```
 
-每个 HTTP 响应都缓存在 `data/raw/` 下（不进 git，约 1 GB），遇到 429 和 5xx 会指数退避重试。抓取中断后从缓存续跑；缓存齐了以后分析脚本不再发网络请求。换一天抓取结果会有差别，因为 Kalshi 会把较早的市场移到单独的历史分层，Polymarket 的细粒度价格历史只保留 60 到 90 天。
+每个 HTTP 响应都缓存在 `data/raw/` 下（不进 git，约 1 GB），遇到 429 和 5xx 会指数退避重试。抓取中断后从缓存续跑；缓存齐了以后分析脚本不再发网络请求。每次联网的运行都会在 `data/raw/fetch_log.jsonl` 追加一行，记下请求次数、被限流（429）次数、5xx 和连接错误次数（总数和按域名分），用 `pm.http.summarize_run_log()` 汇总；这份日志是 2026-12-12 才加的，之前那批抓取的请求数和限流次数没有留下记录。Kalshi 的多腿组合市场（`KXMVE`）在读取时去掉（`kalshi.drop_combo`、`kalshi.read_cached_markets`），原始页默认原样保留；但 2026-11 这批缓存是当时用 `mve_filter=exclude` 抓的，里面本来就没有组合市场。换一天抓取结果会有差别，因为 Kalshi 会把较早的市场移到单独的历史分层，Polymarket 的细粒度价格历史只保留 60 到 90 天。
 
 ```
 pm/            库：HTTP 与缓存、两个平台的接口、抽样、校准、偏差、套利计算

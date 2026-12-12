@@ -131,16 +131,13 @@ def main() -> None:
             if result is not None:
                 rows.append(result)
             if i % 1000 == 0:
-                print(f"  {i:,}/{len(tasks):,}   网络请求 {http.stats['requests']}，重试 {http.stats['retries']}", flush=True)
+                print(f"  {i:,}/{len(tasks):,}   网络请求 {http.stats['requests']}，429 {http.stats['rate_limited']}，重试 {http.stats['retries']}", flush=True)
 
     out = pd.DataFrame(rows)
     out.to_csv(OUT_PATH, index=False)
     have = out["price"].notna().sum() if len(out) else 0
     print(f"写出 {len(out):,} 行（其中 {have:,} 行有价格）到 {OUT_PATH.relative_to(ROOT)}")
-    print(
-        f"本次运行：网络请求 {http.stats['requests']} 次，"
-        f"重试 {http.stats['retries']} 次，缓存命中 {http.stats['cache_hits']} 次"
-    )
+    print(f"本次运行：{http.summary()}（统计同时追加到 data/raw/fetch_log.jsonl）")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,269 @@
+{
+ "_说明": "前 3 个市场从 data/raw/kalshi/markets/ 的真实缓存里摘出（结果 yes / no / scalar 各一）；最后一个是 2026-12-12 用 mve_filter=only 单独请求到的真实组合市场（KXMVE）。超过 200 字的文本截断。",
+ "_来源": {
+  "url": "https://api.elections.kalshi.com/trade-api/v2/markets",
+  "params": {
+   "min_close_ts": 1794009600,
+   "max_close_ts": 1794095999,
+   "mve_filter": "exclude",
+   "limit": 1000,
+   "cursor": "CgYIoM691wYSGktYQlRDRC0yNk5PVjA3MTMtVDcyMzk5Ljk5"
+  },
+  "fetched_at": "2026-12-12T04:14:48+00:00"
+ },
+ "markets": [
+  {
+   "can_close_early": true,
+   "close_time": "2026-11-07T18:00:00Z",
+   "created_time": "2026-11-06T10:00:54.793516Z",
+   "custom_strike": {
+    "round_digits": "2"
+   },
+   "event_ticker": "KXBTCD-26NOV0713",
+   "exchange_index": 2,
+   "expected_expiration_time": "2026-11-07T18:05:00Z",
+   "expiration_value": "75743.66",
+   "floor_strike": 72299.99,
+   "last_price_dollars": "0.0000",
+   "latest_expiration_time": "2026-11-14T18:00:00Z",
+   "market_type": "binary",
+   "no_ask_dollars": "1.0000",
+   "no_bid_dollars": "0.0000",
+   "no_sub_title": "$72,300 or above",
+   "notional_value_dollars": "1.0000",
+   "occurrence_datetime": "2026-11-07T18:05:00Z",
+   "open_interest_fp": "0.00",
+   "open_time": "2026-11-07T17:00:00Z",
+   "previous_price_dollars": "0.0000",
+   "previous_yes_ask_dollars": "1.0000",
+   "previous_yes_bid_dollars": "0.0000",
+   "price_level_structure": "linear_cent",
+   "price_ranges": [
+    {
+     "end": "1.0000",
+     "start": "0.0000",
+     "step": "0.0100"
+    }
+   ],
+   "result": "yes",
+   "rules_primary": "If the simple average of the sixty seconds of CF Benchmarks' Bitcoin Real-Time Index (BRTI) before 1 PM EST is above 72299.99 at 1 PM EST on Nov 7, 2026, then the market resolves to Yes.",
+   "rules_secondary": "Not all cryptocurrency price data is the same. While checking a source like Google or Coinbase may help guide your decision, the price used to determine this market is based on CF Benchmarks' correspo…（样本里截断）",
+   "settlement_bounds_type": "default",
+   "settlement_timer_seconds": 60,
+   "settlement_ts": "2026-11-07T18:02:37.125615Z",
+   "settlement_value_dollars": "1.0000",
+   "status": "finalized",
+   "strike_type": "greater",
+   "subtitle": "$72,300 or above",
+   "ticker": "KXBTCD-26NOV0713-T72299.99",
+   "title": "Bitcoin price on Nov 7, 2026?",
+   "updated_time": "2026-11-07T18:02:37.216704Z",
+   "volume_24h_fp": "0.00",
+   "volume_fp": "0.00",
+   "yes_ask_dollars": "1.0000",
+   "yes_ask_size_fp": "0.00",
+   "yes_bid_dollars": "0.0000",
+   "yes_bid_size_fp": "0.00",
+   "yes_sub_title": "$72,300 or above"
+  },
+  {
+   "can_close_early": true,
+   "close_time": "2026-11-07T18:00:00Z",
+   "created_time": "2026-11-06T10:04:07.2562Z",
+   "custom_strike": {
+    "round_digits": "2"
+   },
+   "event_ticker": "KXBTC-26NOV0713",
+   "exchange_index": 2,
+   "expected_expiration_time": "2026-11-07T18:05:00Z",
+   "expiration_value": "75743.66",
+   "floor_strike": 85299.99,
+   "last_price_dollars": "0.0100",
+   "latest_expiration_time": "2026-11-14T18:00:00Z",
+   "market_type": "binary",
+   "no_ask_dollars": "1.0000",
+   "no_bid_dollars": "0.0000",
+   "no_sub_title": "$85,300 or above",
+   "notional_value_dollars": "1.0000",
+   "occurrence_datetime": "2026-11-07T18:05:00Z",
+   "open_interest_fp": "1.00",
+   "open_time": "2026-11-07T17:00:00Z",
+   "previous_price_dollars": "0.0100",
+   "previous_yes_ask_dollars": "1.0000",
+   "previous_yes_bid_dollars": "0.0000",
+   "price_level_structure": "linear_cent",
+   "price_ranges": [
+    {
+     "end": "1.0000",
+     "start": "0.0000",
+     "step": "0.0100"
+    }
+   ],
+   "result": "no",
+   "rules_primary": "If the simple average of the sixty seconds of CF Benchmarks' Bitcoin Real-Time Index (BRTI) before 1 PM EST is above 85299.99 at 1 PM EST on Nov 7, 2026, then the market resolves to Yes.",
+   "rules_secondary": "Not all cryptocurrency price data is the same. While checking a source like Google or Coinbase may help guide your decision, the price used to determine this market is based on CF Benchmarks' correspo…（样本里截断）",
+   "settlement_bounds_type": "default",
+   "settlement_timer_seconds": 60,
+   "settlement_ts": "2026-11-07T18:02:37.12781Z",
+   "settlement_value_dollars": "0.0000",
+   "status": "finalized",
+   "strike_type": "greater",
+   "subtitle": "$85,300 or above",
+   "ticker": "KXBTC-26NOV0713-T85299.99",
+   "title": "Bitcoin price range on Nov 7, 2026?",
+   "updated_time": "2026-11-07T18:02:37.216744Z",
+   "volume_24h_fp": "0.00",
+   "volume_fp": "1.00",
+   "yes_ask_dollars": "1.0000",
+   "yes_ask_size_fp": "0.00",
+   "yes_bid_dollars": "0.0000",
+   "yes_bid_size_fp": "0.00",
+   "yes_sub_title": "$85,300 or above"
+  },
+  {
+   "can_close_early": true,
+   "close_time": "2026-11-07T17:30:00Z",
+   "created_time": "2026-11-05T17:30:58.008848Z",
+   "early_close_condition": "This market will close and expire early if the event occurs.",
+   "event_ticker": "KXSAUDIPLTOTAL-26NOV05QADFAY",
+   "exchange_index": 0,
+   "expected_expiration_time": "2026-11-05T23:30:00Z",
+   "expiration_value": "",
+   "floor_strike": 6.5,
+   "last_price_dollars": "0.0000",
+   "latest_expiration_time": "2026-11-07T17:30:00Z",
+   "market_type": "binary",
+   "no_ask_dollars": "1.0000",
+   "no_bid_dollars": "0.0000",
+   "no_sub_title": "Over 6.5 goals scored",
+   "notional_value_dollars": "1.0000",
+   "occurrence_datetime": "2026-11-05T21:30:00Z",
+   "open_interest_fp": "0.00",
+   "open_time": "2026-11-05T17:31:57Z",
+   "previous_price_dollars": "0.0000",
+   "previous_yes_ask_dollars": "1.0000",
+   "previous_yes_bid_dollars": "0.0000",
+   "price_level_structure": "linear_cent",
+   "price_ranges": [
+    {
+     "end": "1.0000",
+     "start": "0.0000",
+     "step": "0.0100"
+    }
+   ],
+   "result": "scalar",
+   "rules_primary": "If over 6.5 goals are scored in the Al Qadsiah vs Al-Fayha professional Saudi Pro League soccer game originally scheduled for Nov 5, 2026 after 90 minutes plus stoppage time (does not include extra ti…（样本里截断）",
+   "rules_secondary": "Kalshi is not affiliated, associated, authorized, endorsed by, or in any way officially connected with the Governing League. All trademarks, logos, and brand names are the property of their respective…（样本里截断）",
+   "settlement_bounds_type": "default",
+   "settlement_timer_seconds": 180,
+   "settlement_ts": "2026-11-10T01:57:56.207159Z",
+   "settlement_value_dollars": "0.0800",
+   "status": "finalized",
+   "strike_type": "greater",
+   "ticker": "KXSAUDIPLTOTAL-26NOV05QADFAY-7",
+   "title": "Will over 6.5 goals be scored?",
+   "updated_time": "2026-11-10T01:57:56.70447Z",
+   "volume_24h_fp": "0.00",
+   "volume_fp": "0.00",
+   "yes_ask_dollars": "1.0000",
+   "yes_ask_size_fp": "0.00",
+   "yes_bid_dollars": "0.0000",
+   "yes_bid_size_fp": "0.00",
+   "yes_sub_title": "Over 6.5 goals scored"
+  },
+  {
+   "allowed_leg_misses": 0,
+   "can_close_early": true,
+   "close_time": "2026-11-15T23:59:59Z",
+   "created_time": "2026-11-15T22:01:19.652151Z",
+   "custom_strike": {
+    "Associated Events": "KXNBAAST-26NOV15CHALAC,KXNBAGAME-26NOV15CHALAC,KXNBAPTS-26NOV15CHALAC,KXNBAPTS-26NOV15CHALAC,KXNBAREB-26NOV15CHALAC",
+    "Associated Market Sides": "yes,yes,yes,yes,yes",
+    "Associated Markets": "KXNBAAST-26NOV15CHALAC-CHAMDIABATE14-2,KXNBAGAME-26NOV15CHALAC-CHA,KXNBAPTS-26NOV15CHALAC-CHABMILLER24-20,KXNBAPTS-26NOV15CHALAC-CHACWHITE3-10,KXNBAREB-26NOV15CHALAC-CHAMDIABATE14-10",
+    "Multivariate Event Ticker": "KXMVECROSSCATEGORY-S2026ZZ466D2GBUBPFJHJ"
+   },
+   "event_ticker": "KXMVECROSSCATEGORY-S2026ZZ466D2GBUBPFJHJ",
+   "exchange_index": 1,
+   "expected_expiration_time": "2026-11-16T03:30:00Z",
+   "expiration_value": "",
+   "last_price_dollars": "0.0480",
+   "latest_expiration_time": "2026-11-17T21:30:00Z",
+   "market_type": "binary",
+   "mve_collection_ticker": "KXMVECROSSCATEGORY-R",
+   "mve_selected_legs": [
+    {
+     "event_ticker": "KXNBAAST-26NOV15CHALAC",
+     "market_ticker": "KXNBAAST-26NOV15CHALAC-CHAMDIABATE14-2",
+     "side": "yes"
+    },
+    {
+     "event_ticker": "KXNBAGAME-26NOV15CHALAC",
+     "market_ticker": "KXNBAGAME-26NOV15CHALAC-CHA",
+     "side": "yes"
+    },
+    {
+     "event_ticker": "KXNBAPTS-26NOV15CHALAC",
+     "market_ticker": "KXNBAPTS-26NOV15CHALAC-CHABMILLER24-20",
+     "side": "yes"
+    },
+    {
+     "event_ticker": "KXNBAPTS-26NOV15CHALAC",
+     "market_ticker": "KXNBAPTS-26NOV15CHALAC-CHACWHITE3-10",
+     "side": "yes"
+    },
+    {
+     "event_ticker": "KXNBAREB-26NOV15CHALAC",
+     "market_ticker": "KXNBAREB-26NOV15CHALAC-CHAMDIABATE14-10",
+     "side": "yes"
+    }
+   ],
+   "no_ask_dollars": "1.0000",
+   "no_bid_dollars": "0.0000",
+   "no_sub_title": "yes Moussa Diabaté: 2+,yes Charlotte,yes Brandon Miller: 20+,yes Coby White: 10+,yes Moussa Diabaté: 10+",
+   "notional_value_dollars": "1.0000",
+   "open_interest_fp": "90.03",
+   "open_time": "2026-11-15T22:01:19Z",
+   "previous_price_dollars": "0.0000",
+   "previous_yes_ask_dollars": "0.0000",
+   "previous_yes_bid_dollars": "0.0000",
+   "price_level_structure": "center_deci_edge_centi_cent",
+   "price_ranges": [
+    {
+     "end": "0.0100",
+     "start": "0.0000",
+     "step": "0.0001"
+    },
+    {
+     "end": "0.9900",
+     "start": "0.0100",
+     "step": "0.0010"
+    },
+    {
+     "end": "1.0000",
+     "start": "0.9900",
+     "step": "0.0001"
+    }
+   ],
+   "result": "no",
+   "rules_primary": "",
+   "rules_secondary": "Kalshi is not affiliated, associated, authorized, endorsed by, or in any way officially connected with the Governing League. All trademarks, logos, and brand names are the property of their respective…（样本里截断）",
+   "settlement_bounds_type": "default",
+   "settlement_timer_seconds": 5,
+   "settlement_ts": "2026-11-16T00:00:05.053216Z",
+   "settlement_value_dollars": "0.0000",
+   "status": "finalized",
+   "strike_type": "custom",
+   "ticker": "KXMVECROSSCATEGORY-S2026ZZ466D2GBUBPFJHJ-VOY5IWQAQ",
+   "title": "yes Moussa Diabaté: 2+,yes Charlotte,yes Brandon Miller: 20+,yes Coby White: 10+,yes Moussa Diabaté: 10+",
+   "updated_time": "2026-11-16T00:00:05.539718Z",
+   "volume_24h_fp": "0.00",
+   "volume_fp": "90.03",
+   "yes_ask_dollars": "1.0000",
+   "yes_ask_size_fp": "0.00",
+   "yes_bid_dollars": "0.0000",
+   "yes_bid_size_fp": "0.00",
+   "yes_sub_title": "yes Moussa Diabaté: 2+,yes Charlotte,yes Brandon Miller: 20+,yes Coby White: 10+,yes Moussa Diabaté: 10+"
+  }
+ ],
+ "cursor": ""
+}

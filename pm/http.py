@@ -3,16 +3,21 @@
 所有抓取都走这里：
 - get_json：发请求；429 / 5xx / 超时 / 连接错误按指数退避重试，其他 4xx 立刻报错。
 - cached_get_json：先查本地缓存，命中就不发网络请求；只缓存成功的响应。
+- 运行日志：一个进程只要发过网络请求，退出时就往 data/raw/fetch_log.jsonl 追加一行，
+  记下脚本名、起止时间、请求次数、被限流（429）次数、5xx 和连接错误次数（总数和按域名分）。
+  被 Ctrl-C 打断也会写；只读缓存、没发请求的运行不写。汇总用 summarize_run_log()。
 
 需要代理时设环境变量 HTTPS_PROXY 即可，requests 会自动读取。
 """
 from __future__ import annotations
 
+import atexit
 import gzip
 import hashlib
 import json
 import os
 import random
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -28,8 +33,19 @@ MIN_INTERVAL = 0.25  # 同一个域名相邻两次请求的最小间隔（秒）
 HOST_INTERVAL: dict[str, float] = {}  # 个别域名单独设间隔，没设的用 MIN_INTERVAL
 USER_AGENT = "prediction-markets-research/0.1"
 
+RUN_LOG: Path | None = Path(__file__).resolve().parents[1] / "data" / "raw" / "fetch_log.jsonl"  # None = 不写
+
 # 计数器：脚本用它报告"这次跑发了多少网络请求"
-stats = {"requests": 0, "retries": 0, "cache_hits": 0}
+#   requests      实际发出的 HTTP 请求（含重试）
+#   retries       因为可重试的错误而再发一次的次数
+#   cache_hits    命中本地缓存、没有发请求的次数
+#   rate_limited  收到 429（被限流）的次数
+#   server_errors 收到 5xx 的次数
+#   network_errors 超时、连接错误、200 但不是合法 JSON 的次数
+STAT_KEYS = ("requests", "retries", "cache_hits", "rate_limited", "server_errors", "network_errors")
+stats = dict.fromkeys(STAT_KEYS, 0)
+stats_by_host: dict[str, dict[str, int]] = {}  # 同样的计数，按域名分（不含 cache_hits）
+_run = {"started_at": None, "log_registered": False}
 
 _session = requests.Session()
 _lock = threading.Lock()  # 多线程抓取时保护下面的时间表和计数器
@@ -65,9 +81,73 @@ def _throttle(url: str) -> None:
         time.sleep(slot - now)
 
 
-def _count(key: str) -> None:
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _count(key: str, url: str | None = None) -> None:
     with _lock:
         stats[key] += 1
+        if url is not None:
+            host = stats_by_host.setdefault(urlsplit(url).netloc, dict.fromkeys(STAT_KEYS[:2] + STAT_KEYS[3:], 0))
+            host[key] += 1
+        if key == "requests" and not _run["log_registered"]:
+            # 第一次真正联网时才登记退出时写日志，只读缓存的运行不会留下记录
+            _run["started_at"] = _now_iso()
+            _run["log_registered"] = True
+            atexit.register(write_run_log)
+
+
+def summary() -> str:
+    """一行文字：本次运行到目前为止的请求统计。"""
+    return (f"网络请求 {stats['requests']} 次（被限流 429 {stats['rate_limited']} 次、"
+            f"5xx {stats['server_errors']} 次、连接/超时 {stats['network_errors']} 次，"
+            f"重试 {stats['retries']} 次），缓存命中 {stats['cache_hits']} 次")
+
+
+def write_run_log(path: str | Path | None = None) -> dict | None:
+    """把本次运行的请求统计追加到运行日志（JSON Lines）。没发过请求或 RUN_LOG 为 None 时什么都不做。
+
+    path 不给就用模块变量 RUN_LOG（在退出时读取，所以测试里把它设成 None 就不会写真实文件）。
+    """
+    path = RUN_LOG if path is None else Path(path)
+    if path is None or stats["requests"] == 0:
+        return None
+    with _lock:
+        record = {
+            "script": Path(sys.argv[0]).name if sys.argv and sys.argv[0] else "",
+            "argv": sys.argv[1:],
+            "started_at": _run["started_at"],
+            "finished_at": _now_iso(),
+            **stats,
+            "by_host": {h: dict(c) for h, c in sorted(stats_by_host.items())},
+        }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record
+
+
+def read_run_log(path: str | Path | None = None) -> list[dict]:
+    """读出运行日志的全部记录；文件不存在时返回空列表。"""
+    path = Path(RUN_LOG if path is None else path)
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def summarize_run_log(path: str | Path | None = None) -> dict[str, dict[str, int]]:
+    """按域名把运行日志里所有记录的计数加总：{host: {'runs', 'requests', 'rate_limited', ...}}。"""
+    out: dict[str, dict[str, int]] = {}
+    for rec in read_run_log(path):
+        for host, counts in rec.get("by_host", {}).items():
+            agg = out.setdefault(host, {"runs": 0})
+            agg["runs"] += 1
+            for k, v in counts.items():
+                agg[k] = agg.get(k, 0) + int(v)
+    return out
 
 
 def _retry_after_seconds(resp) -> float | None:
@@ -110,7 +190,7 @@ def get_json(
     last_problem = ""
     for attempt in range(max_retries + 1):
         _throttle(url)
-        _count("requests")
+        _count("requests", url)
         retry_after = None
         try:
             resp = sess.get(
@@ -121,19 +201,22 @@ def get_json(
             )
         except (requests.ConnectionError, requests.Timeout) as exc:
             last_problem = repr(exc)
+            _count("network_errors", url)
         else:
             if resp.status_code == 200:
                 try:
                     return resp.json()
                 except ValueError:
                     last_problem = "HTTP 200 但响应体不是合法 JSON"
+                    _count("network_errors", url)
             elif resp.status_code in RETRY_STATUS:
                 last_problem = f"HTTP {resp.status_code}"
                 retry_after = _retry_after_seconds(resp)
+                _count("rate_limited" if resp.status_code == 429 else "server_errors", url)
             else:
                 raise HTTPError(resp.status_code, url, getattr(resp, "text", ""))
         if attempt < max_retries:
-            _count("retries")
+            _count("retries", url)
             time.sleep(backoff_delay(attempt, base_delay, retry_after))
     raise RetriesExhausted(f"重试 {max_retries} 次后仍失败：{url}（最后一次：{last_problem}）")
 
@@ -167,7 +250,7 @@ def cached_get_json(
     record = {
         "url": url,
         "params": params or {},
-        "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "fetched_at": _now_iso(),
         "body": body,
     }
     path.parent.mkdir(parents=True, exist_ok=True)

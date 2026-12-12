@@ -253,7 +253,7 @@ def main() -> None:
     print(df.groupby("category").size().to_string())
     print("两边结果不一致的：", df[df["kalshi_result"] != df["polymarket_result"]]["label"].tolist())
     print(f"共 {len(pairs)} 对，写入 {OUT_PATH.relative_to(ROOT)}")
-    print(f"网络请求 {http.stats['requests']} 次，缓存命中 {http.stats['cache_hits']} 次")
+    print(f"本次运行：{http.summary()}")
 
 
 if __name__ == "__main__":

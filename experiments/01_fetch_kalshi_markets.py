@@ -6,6 +6,13 @@
 
 窗口是 [start, end)，按 UTC 的 close_time 划分，一天一天抓。
 原始 JSON 缓存在 data/raw/kalshi/markets/（不进 git），第二次运行不发网络请求。
+
+组合市场（KXMVE）：写精简表时在读取一侧过滤（kalshi.drop_combo）。--mve-filter 决定请求里带不带
+服务端过滤：
+    exclude（默认）  和 2026-11 那批缓存的请求参数一致，直接复用缓存，原始页里没有组合市场
+    none            原始页里保留组合市场（新窗口建议用这个）。注意数量很大：2026-11-15 一天
+                    就超过 6 万个组合市场，而非组合市场约 11.7 万个
+两种参数的缓存文件互不覆盖（缓存键包含请求参数）。
 产出：
     data/raw/kalshi/markets_index.csv.gz    每个市场一行的精简表（不进 git）
     data/raw/kalshi/markets_manifest.json   每天的抓取时间和当时的分界线（不进 git）
@@ -58,7 +65,7 @@ def load_manifest() -> dict:
     return {}
 
 
-def fetch(start: date, end: date) -> dict:
+def fetch(start: date, end: date, mve_filter: str | None = "exclude") -> dict:
     """逐天抓取，把精简字段写进 INDEX_PATH。返回更新后的 manifest。"""
     days = [start + timedelta(days=i) for i in range((end - start).days)]
     manifest = load_manifest()
@@ -80,8 +87,11 @@ def fetch(start: date, end: date) -> dict:
         writer.writeheader()
         for d in days:
             lo, hi = day_bounds(d)
-            n = 0
-            for market in kalshi.iter_markets_closing_between(lo, hi):
+            n = n_combo = 0
+            for market in kalshi.iter_markets_closing_between(lo, hi, mve_filter=mve_filter):
+                if kalshi.is_combo(market["ticker"]):      # 原始页保留，精简表里去掉
+                    n_combo += 1
+                    continue
                 writer.writerow(market)
                 n += 1
             key = d.isoformat()
@@ -90,9 +100,12 @@ def fetch(start: date, end: date) -> dict:
                     "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     "cutoff_market_settled_ts": cutoff_iso,
                     "n_markets": n,
+                    "n_combo_dropped": n_combo,
+                    "server_mve_filter": mve_filter or "none",
                 }
                 MANIFEST_PATH.write_text(json.dumps(manifest, indent=1, sort_keys=True))
-            print(f"{key}: {n:>7,} 个市场   累计网络请求 {http.stats['requests']}", flush=True)
+            print(f"{key}: {n:>7,} 个市场（去掉组合市场 {n_combo:,} 个）   累计网络请求 {http.stats['requests']}",
+                  flush=True)
     tmp.replace(INDEX_PATH)
     return manifest
 
@@ -234,19 +247,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--start", default="2026-11-01", help="窗口起点（含），UTC 日期")
     parser.add_argument("--end", default="2026-12-01", help="窗口终点（不含），UTC 日期")
+    parser.add_argument("--mve-filter", choices=["exclude", "none"], default="exclude",
+                        help="请求里是否让服务端排除组合市场；none 时原始页保留组合市场（见文件开头）")
     args = parser.parse_args()
     start, end = date.fromisoformat(args.start), date.fromisoformat(args.end)
 
-    manifest = fetch(start, end)
+    manifest = fetch(start, end, None if args.mve_filter == "none" else args.mve_filter)
     text, checks = overview(start, end, manifest)
     OVERVIEW_PATH.parent.mkdir(parents=True, exist_ok=True)
     OVERVIEW_PATH.write_text(text, encoding="utf-8")
     print()
     print(text)
-    print(
-        f"本次运行：网络请求 {http.stats['requests']} 次，"
-        f"重试 {http.stats['retries']} 次，缓存命中 {http.stats['cache_hits']} 次"
-    )
+    print(f"本次运行：{http.summary()}（统计同时追加到 data/raw/fetch_log.jsonl）")
     print(f"概览已写入 {OVERVIEW_PATH.relative_to(ROOT)}")
     if not all(ok for _, ok in checks):
         sys.exit("有验收检查没通过，见上面的清单。")
