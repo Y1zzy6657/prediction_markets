@@ -1,4 +1,10 @@
-# Are prediction-market prices probabilities? Kalshi and Polymarket, November 2026
+# Are prediction-market prices probabilities?
+
+![One hour before close, the calibration slopes were 1.06 for Kalshi and 1.03 for Polymarket. Both 95% intervals cover one.](docs/research-cover.png)
+
+[Calibration](#1-calibration) · [Cross-platform gaps](#3-cross-platform-gaps) · [Reproduce](#reproducing) · [中文说明](README.zh-CN.md)
+
+When a contract trades at 70¢, how often does it pay out a dollar? I compared prices with outcomes for markets that settled in November 2026, then checked whether a price gap between platforms survived fees.
 
 **1. Close to resolution, yes.** One hour before close the calibration slope is 1.06 on Kalshi and 1.03 on Polymarket (both 95% intervals contain 1; joint test of perfect calibration p = 0.31 and 0.77), with Brier scores of 0.110 and 0.148. On the same markets, the Brier score gets 0.045–0.073 worse when you look 7 days earlier instead of 1 hour.
 
@@ -6,7 +12,7 @@
 
 **3. The two platforms agree to about 1 cent.** Over 42 matched pairs and 23,593 hours, the median absolute gap is 1¢, the 95th percentile 3¢, the maximum 5¢. Priced at real Polymarket trades against Kalshi's quotes, 30% of 136,757 trades left a positive two-leg margin after both platforms' fees, averaging 0.65¢ per $1 contract; only 6% left more than 1¢ (21% and 2% if Polymarket's documented election fee applies).
 
-[中文版 README](README.zh-CN.md) · Data fetched 2026-12-12 (UTC) from the public Kalshi and Polymarket APIs. Research only: no orders, no accounts, no API keys.
+Data fetched 2026-12-12 (UTC) from the public Kalshi and Polymarket APIs. Research only: no orders, no accounts, no API keys.
 
 ---
 
@@ -153,6 +159,8 @@ Fees also explain the direction. Kalshi's taker fee is 0.07 × p × (1 − p) pe
 - **Pairs.** 44 hand-matched pairs from five templates is a small, liquid, US-centric set.
 
 ## Reproducing
+
+For another example of the gap between predictive accuracy and trading profit, see the [BTC order-flow replay](https://github.com/Y1zzy6657/orderflow_ml).
 
 ```bash
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
